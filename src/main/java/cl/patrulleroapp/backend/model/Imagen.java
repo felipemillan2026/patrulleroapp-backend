@@ -27,4 +27,5 @@ public class Imagen {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "id_solicitud", nullable = false)
     private Solicitud solicitud;
+
 }
