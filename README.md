@@ -87,8 +87,9 @@ Antes de comenzar, asegúrate de tener instalado:
 
 - **Java JDK 21** o superior — [descarga](https://adoptium.net/)
 - **Git** — para clonar el repositorio
-- **MySQL 8.0+** — local, o acceso a una instancia en Railway/AWS/etc.
+- **MySQL 9.4** — local, o acceso a una instancia en Railway
 - **Maven** — no es necesario instalarlo; el proyecto incluye `mvnw` (Maven Wrapper)
+- **Visual Studio Code** (recomendado) con las extensiones *Extension Pack for Java* y *Spring Boot Extension Pack*
 
 Verifica las versiones:
 
