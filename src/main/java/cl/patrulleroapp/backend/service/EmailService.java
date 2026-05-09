@@ -21,29 +21,18 @@ import java.util.stream.Collectors;
  * IMPLEMENTACIÓN: Resend API (HTTP)
  * Railway bloquea SMTP (puertos 465 y 587) en su plan gratuito.
  * Por eso se usa Resend, que envía correos via HTTPS API.
- * No requiere SMTP ni dependencias adicionales en pom.xml.
+ *
+ * CONTENIDO DEL CORREO:
+ *  - Datos de la solicitud (N°, departamento, patrullero, fecha, etc.)
+ *  - Dirección textual + coordenadas GPS
+ *  - Botón "Ver ubicación en Google Maps" con link directo
+ *  - Imágenes de evidencia embebidas (URLs públicas de Cloudinary)
  *
  * ¿A QUÉ CORREO SE ENVÍA?
  * Al campo "correo_destino" de la tabla "departamentos" en MySQL.
- * Para cambiar destinatarios, actualizar ese campo en la BD:
- *   UPDATE departamentos
- *   SET correo_destino = 'nuevo@correo.cl'
+ * Para cambiar destinatarios:
+ *   UPDATE departamentos SET correo_destino = 'nuevo@correo.cl'
  *   WHERE id_departamento = X;
- *
- * Para poner el mismo correo en todos los departamentos:
- *   UPDATE departamentos SET correo_destino = 'correo@iplacex.cl';
- *
- * ¿DÓNDE SE CONFIGURA LA API KEY DE RESEND?
- * En Railway como variable de entorno: RESEND_API_KEY
- *
- * ¿CÓMO AGREGAR MÁS DEPARTAMENTOS CON SUS CORREOS?
- *   INSERT INTO departamentos (nombre, codigo, correo_destino, activo)
- *   VALUES ('Nuevo Depto', 'COD', 'depto@municipio.cl', 1);
- *
- * IMÁGENES EN EL CORREO:
- * Las imágenes se embeben directamente en el HTML usando sus URLs
- * públicas de Cloudinary. El destinatario las ve sin necesidad de
- * iniciar sesión en el sistema.
  * ═══════════════════════════════════════════════════════════════════
  */
 @Service
@@ -57,24 +46,13 @@ public class EmailService {
         DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
 
     /**
-     * Envía notificación HTML con imágenes embebidas al correo_destino del departamento.
-     *
-     * @param solicitud    La solicitud recién creada con todos sus datos.
-     * @param urlsImagenes Lista de URLs públicas de Cloudinary para embeber en el correo.
-     *
-     * Las imágenes vienen de Cloudinary — son URLs públicas, el destinatario
-     * las ve directamente en el correo sin necesitar credenciales del sistema.
-     *
-     * Para cambiar el destinatario:
-     *   UPDATE departamentos SET correo_destino = 'nuevo@correo.cl'
-     *   WHERE id_departamento = X;
+     * Envía notificación HTML con coordenadas, mapa y evidencia fotográfica
+     * al correo_destino del departamento responsable.
      */
     @Async
     public void enviarNotificacionSolicitud(Solicitud solicitud, List<String> urlsImagenes) {
         try {
             // ── DESTINATARIO ─────────────────────────────────────────────────
-            // Viene del campo correo_destino de la tabla departamentos en MySQL.
-            // Para modificarlo: UPDATE departamentos SET correo_destino = '...'
             String correoDestino = solicitud.getDepartamento().getCorreoDestino();
 
             if (correoDestino == null || correoDestino.isBlank()) {
@@ -83,7 +61,7 @@ public class EmailService {
                 return;
             }
 
-            // ── DATOS ─────────────────────────────────────────────────────────
+            // ── DATOS BASE ───────────────────────────────────────────────────
             String departamento = solicitud.getDepartamento().getNombre();
             String patrullero   = solicitud.getPatrullero().getNombre() + " "
                                 + solicitud.getPatrullero().getApellido();
@@ -100,12 +78,39 @@ public class EmailService {
             String direccion = (solicitud.getDireccion() != null && !solicitud.getDireccion().isBlank())
                 ? solicitud.getDireccion() : "No registrada";
 
-            String asunto = "Nueva solicitud #" + solicitud.getIdSolicitud()
-                + " — " + departamento + " · PatrulleroApp";
+            // ── COORDENADAS GPS ──────────────────────────────────────────────
+            // Si la solicitud tiene latitud y longitud, se generan:
+            //  1. Una fila con las coordenadas como texto.
+            //  2. Un botón "Ver ubicación en Google Maps" con link directo.
+            String coordenadasFila = "";
+            String mapaBoton = "";
 
-            // ── BLOQUE DE IMÁGENES ────────────────────────────────────────────
-            // Las URLs vienen de Cloudinary (almacenamiento público de imágenes).
-            // Se embeben directamente en el HTML — el destinatario las ve sin login.
+            if (solicitud.getLatitud() != null && solicitud.getLongitud() != null) {
+                String latStr = solicitud.getLatitud().toPlainString();
+                String lngStr = solicitud.getLongitud().toPlainString();
+                String coords = latStr + ", " + lngStr;
+
+                coordenadasFila = fila("Coordenadas GPS", coords);
+
+                // URL pública de Google Maps — no requiere API key ni costo
+                String mapsUrl = "https://www.google.com/maps?q=" + latStr + "," + lngStr;
+
+                mapaBoton = "<div style='padding:18px 28px;background:#fff;"
+                    + "border-top:1px solid #e5e7eb;text-align:center;'>"
+                    + "<a href='" + mapsUrl + "' target='_blank' "
+                    + "style='display:inline-block;background:#2563eb;color:#fff;"
+                    + "text-decoration:none;padding:12px 28px;border-radius:8px;"
+                    + "font-size:15px;font-weight:600;font-family:Arial,sans-serif;'>"
+                    + "Ver ubicacion en Google Maps</a>"
+                    + "<p style='margin:10px 0 0;font-size:12px;color:#6b7280;'>"
+                    + "Coordenadas exactas del procedimiento en terreno</p>"
+                    + "</div>";
+            }
+
+            String asunto = "Nueva solicitud #" + solicitud.getIdSolicitud()
+                + " - " + departamento + " - PatrulleroApp";
+
+            // ── BLOQUE DE IMÁGENES ───────────────────────────────────────────
             StringBuilder imgBlock = new StringBuilder();
             if (urlsImagenes != null && !urlsImagenes.isEmpty()) {
                 imgBlock.append("<div style='padding:16px 28px;background:#f0f9ff;"
@@ -130,7 +135,7 @@ public class EmailService {
                     + "Sin imagenes adjuntas en esta solicitud.</p></div>");
             }
 
-            // ── HTML COMPLETO ─────────────────────────────────────────────────
+            // ── HTML COMPLETO DEL CORREO ─────────────────────────────────────
             String html = "<div style='font-family:Arial,sans-serif;max-width:640px;"
                 + "margin:0 auto;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden;'>"
 
@@ -148,7 +153,7 @@ public class EmailService {
                 + "Nueva solicitud de procedimiento para su departamento</p>"
                 + "</div>"
 
-                // Datos
+                // Tabla de datos (con la nueva fila de coordenadas)
                 + "<div style='padding:24px 28px;background:#f8fafc;'>"
                 + "<table style='width:100%;border-collapse:collapse;font-size:14px;'>"
                 + fila("N Solicitud", "<strong>#" + solicitud.getIdSolicitud() + "</strong>")
@@ -156,10 +161,14 @@ public class EmailService {
                 + fila("Patrullero", patrullero)
                 + fila("Fecha y hora", solicitud.getFechaHora().format(FMT))
                 + fila("Direccion", direccion)
+                + coordenadasFila                              // ← NUEVA FILA GPS
                 + fila("Tipos de caso", tiposCaso)
                 + fila("Descripcion", solicitud.getDescripcion())
                 + "</table>"
                 + "</div>"
+
+                // Botón Google Maps (solo si hay coordenadas)
+                + mapaBoton                                    // ← NUEVO BOTÓN
 
                 // Bloque imágenes
                 + imgBlock
@@ -167,11 +176,11 @@ public class EmailService {
                 // Footer
                 + "<div style='background:#1a2b4a;padding:14px 28px;text-align:center;'>"
                 + "<p style='color:#93a8c8;margin:0;font-size:11px;'>"
-                + "Municipalidad · PatrulleroApp · Gestion de procedimientos en terreno</p>"
+                + "Municipalidad - PatrulleroApp - Gestion de procedimientos en terreno</p>"
                 + "</div>"
                 + "</div>";
 
-            // ── LLAMADA A RESEND API ──────────────────────────────────────────
+            // ── LLAMADA A RESEND API ─────────────────────────────────────────
             String htmlEscaped = html
                 .replace("\\", "\\\\")
                 .replace("\"", "\\\"")
@@ -197,16 +206,17 @@ public class EmailService {
                 HttpResponse.BodyHandlers.ofString());
 
             if (response.statusCode() == 200 || response.statusCode() == 201) {
-                System.out.println("[Email] ✓ Enviado a " + correoDestino
-                    + " — Solicitud #" + solicitud.getIdSolicitud()
-                    + " — Imagenes: " + (urlsImagenes != null ? urlsImagenes.size() : 0));
+                System.out.println("[Email] OK enviado a " + correoDestino
+                    + " - Solicitud #" + solicitud.getIdSolicitud()
+                    + " - Imagenes: " + (urlsImagenes != null ? urlsImagenes.size() : 0)
+                    + " - GPS: " + (solicitud.getLatitud() != null ? "SI" : "NO"));
             } else {
-                System.err.println("[Email] ✗ Resend " + response.statusCode()
+                System.err.println("[Email] FAIL Resend " + response.statusCode()
                     + ": " + response.body());
             }
 
         } catch (Exception e) {
-            System.err.println("[Email] ✗ Error — Solicitud #"
+            System.err.println("[Email] FAIL Solicitud #"
                 + solicitud.getIdSolicitud() + ": " + e.getMessage());
         }
     }
