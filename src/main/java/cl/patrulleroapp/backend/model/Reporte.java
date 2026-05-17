@@ -20,8 +20,14 @@ public class Reporte {
     @Column(name = "url_archivo", nullable = false, length = 500)
     private String urlArchivo;
 
-    @OneToOne(fetch = FetchType.EAGER)
-    @JoinColumn(name = "id_turno", nullable = false, unique = true)
+    // Tipo de reporte: "consolidado_turno" o "solicitud_individual"
+    @Column(name = "tipo_reporte", length = 30)
+    private String tipoReporte;
+
+    // Relación 1:N — un turno puede generar múltiples reportes
+    // (reporte consolidado al cierre + reportes individuales por solicitud)
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "id_turno", nullable = false)
     private Turno turno;
 
     @ManyToOne(fetch = FetchType.EAGER)
